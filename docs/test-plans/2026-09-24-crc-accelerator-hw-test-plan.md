@@ -47,6 +47,7 @@ Run the cases in order. TC1–TC3 check the accelerator on its own, and TC4–TC
 | TC5 | NOP margin before XIN | Repeat TC4 at lengths 4 and 7 with 2, 1 and 0 `NOP`s before each `XIN` | 2 and 1 pass; record whether 0 passes. Firmware keeps 2 |
 | TC6 | Cycle cost | Read `CYCLE` around each CRC call (see Setup) for the payloads in the pass criteria | Within the pass-criteria bounds |
 | TC7 | TX → RX end to end | PRU0 `pif_eth_tx_n2*.asm` into PRU1 `pif_eth_rx_o1_raw.asm` over the perif loopback, 100 BERT frames at each of n\_tx = 2, 4, 6, 8 | Every frame: `crc_ok = 1`, `symbol_errors = 0`, `prng_bit_errors = 0`, `rx_ovf = 0` |
+| TC8 | 2-byte `CRC_SEED` write in CRC-16 mode | In CRC-16 mode, write a 16-bit custom seed via `xout 1, &r28.w0, 2` and feed `FRAME` | Confirm on silicon whether 2-byte `CRC_SEED` writes are zero-extended (as currently modelled) or ignored |
 
 Lengths 1, 2, 3, 5, 7 and 201 in TC4 exercise the byte-wide tail session. That path relies on a `CRC_SEED` write between two sessions of different write widths, which only the TRM text and the simulator support so far.
 
