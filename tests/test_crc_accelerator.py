@@ -380,3 +380,17 @@ class TestBurstsAndStartByte:
         expected = _rtl_crc(chunk, _POLY_CRC16_STD, 16, seed)
         assert c.seed == seed
         assert c.crc_reg == expected
+
+    def test_burst_past_r29_raises_without_mutating_state(self, crc):
+        c, _ = crc
+        c.xout(28, struct.pack("<I", 0x1234))
+        c.xout(29, FRAME[:2])
+        before = c.snapshot()
+
+        with pytest.raises(ValueError, match="R29.b3"):
+            c.xout(25, bytes([0x01]) + bytes(23))
+        assert c.snapshot() == before
+
+        with pytest.raises(ValueError, match="R29.b3"):
+            c.xin(25, 24)
+        assert c.snapshot() == before

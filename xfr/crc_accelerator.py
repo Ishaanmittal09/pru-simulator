@@ -111,24 +111,28 @@ class CRCAccelerator(Accelerator):
         return _reverse_bits(self.crc_reg, 32)
 
     @staticmethod
-    def _iter_reg_slices(start_reg: int, start_byte: int, length: int):
+    def _reg_slices(start_reg: int, start_byte: int, length: int) -> list[tuple[int, int, int, int]]:
         """Split a broadside transfer into per-register (reg, byte_off, pos, take) slices."""
-        pos = 0
         abs_byte = start_reg * 4 + start_byte
+        if length > 0 and abs_byte + length > 30 * 4:
+            raise ValueError("CRC broadside transfer may not extend past R29.b3")
+        slices = []
+        pos = 0
         while pos < length:
             reg = abs_byte // 4
             byte_off = abs_byte % 4
             take = min(4 - byte_off, length - pos)
-            yield reg, byte_off, pos, take
+            slices.append((reg, byte_off, pos, take))
             pos += take
             abs_byte += take
+        return slices
 
     # ------------------------------------------------------------------
     # Accelerator interface
     # ------------------------------------------------------------------
 
     def xout(self, start_reg: int, data: bytes, start_byte: int = 0) -> None:
-        for reg, byte_off, pos, take in self._iter_reg_slices(
+        for reg, byte_off, pos, take in self._reg_slices(
             start_reg, start_byte, len(data)
         ):
             chunk = data[pos:pos + take]
@@ -155,7 +159,7 @@ class CRCAccelerator(Accelerator):
 
     def xin(self, start_reg: int, length: int, start_byte: int = 0) -> bytes:
         out = bytearray(length)
-        for reg, byte_off, pos, take in self._iter_reg_slices(
+        for reg, byte_off, pos, take in self._reg_slices(
             start_reg, start_byte, length
         ):
             if reg == 27:
