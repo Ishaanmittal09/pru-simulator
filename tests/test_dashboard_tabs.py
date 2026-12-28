@@ -471,7 +471,10 @@ def clock(monkeypatch):
     monkeypatch.setattr(srv, "_skipped_captured_cores", set())
     monkeypatch.setattr(srv, "_trailing_publish", None)
     monkeypatch.setattr(srv, "OBSERVER_STATE_INTERVAL_S", 0.05)  # the real timer runs on the real loop clock
-    return now
+    yield now
+    if srv._trailing_publish is not None:
+        srv._trailing_publish.cancel()
+        srv._trailing_publish = None
 
 
 def start_loop(control, view):
@@ -481,9 +484,17 @@ def start_loop(control, view):
     until(view, lambda msg: msg["type"] == "execution")
 
 
+def sync_control(control):
+    """Round-trip a read-only action so prior _publish_updates() has finished."""
+    control.send_json({"action": "get_state"})
+    state(control)
+
+
 def run_chunk(control, run_id):
     control.send_json({"action": "run", "managed": True, "max_steps": 10, "run_id": run_id})
-    return state(control)
+    reply = state(control)
+    sync_control(control)
+    return reply
 
 
 def observed_until_stopped(view):
@@ -497,7 +508,8 @@ def observed_until_stopped(view):
             states.append(message)
 
 
-def test_back_to_back_run_chunks_within_interval_are_throttled_for_observers(dashboard, clock):
+def test_back_to_back_run_chunks_within_interval_are_throttled_for_observers(dashboard, clock, monkeypatch):
+    monkeypatch.setattr(srv, "OBSERVER_STATE_INTERVAL_S", 10.0)
     with dashboard.websocket_connect("/ws") as control, dashboard.websocket_connect("/ws") as view:
         start_loop(control, view)
         for run_id in range(1, 6):
@@ -509,7 +521,8 @@ def test_back_to_back_run_chunks_within_interval_are_throttled_for_observers(das
         assert [s["instruction_count"] for s in states] == [10]
 
 
-def test_run_chunk_after_interval_is_published(dashboard, clock):
+def test_run_chunk_after_interval_is_published(dashboard, clock, monkeypatch):
+    monkeypatch.setattr(srv, "OBSERVER_STATE_INTERVAL_S", 10.0)
     with dashboard.websocket_connect("/ws") as control, dashboard.websocket_connect("/ws") as view:
         start_loop(control, view)
         run_chunk(control, 1)
@@ -522,7 +535,8 @@ def test_run_chunk_after_interval_is_published(dashboard, clock):
         assert [s["instruction_count"] for s in states] == [10, 30]
 
 
-def test_stop_gives_observers_the_final_state_even_if_last_chunk_was_throttled(dashboard, clock):
+def test_stop_gives_observers_the_final_state_even_if_last_chunk_was_throttled(dashboard, clock, monkeypatch):
+    monkeypatch.setattr(srv, "OBSERVER_STATE_INTERVAL_S", 10.0)
     with dashboard.websocket_connect("/ws") as control, dashboard.websocket_connect("/ws") as view:
         start_loop(control, view)
         run_chunk(control, 1)
@@ -532,13 +546,15 @@ def test_stop_gives_observers_the_final_state_even_if_last_chunk_was_throttled(d
         assert state(view)["instruction_count"] == 20
 
 
-def test_stop_flush_keeps_the_captured_flag_of_a_throttled_capture_chunk(dashboard, clock):
+def test_stop_flush_keeps_the_captured_flag_of_a_throttled_capture_chunk(dashboard, clock, monkeypatch):
+    monkeypatch.setattr(srv, "OBSERVER_STATE_INTERVAL_S", 10.0)
     with dashboard.websocket_connect("/ws") as control, dashboard.websocket_connect("/ws") as view:
         start_loop(control, view)
         for run_id in (1, 2):
             control.send_json({"action": "run", "managed": True, "max_steps": 10,
                                "run_id": run_id, "capture": True})
             state(control)
+            sync_control(control)
         assert state(view)["captured"] is True
         view.send_json({"action": "stop_execution"})
         until(view, lambda msg: msg["type"] == "execution" and not msg["running"])
@@ -595,7 +611,8 @@ def test_several_throttled_chunks_in_one_window_give_one_trailing_state(dashboar
         assert observed_until_stopped(view) == []  # nothing else was queued
 
 
-def test_real_publish_before_the_timer_cancels_the_trailing_publish(dashboard, clock):
+def test_real_publish_before_the_timer_cancels_the_trailing_publish(dashboard, clock, monkeypatch):
+    monkeypatch.setattr(srv, "OBSERVER_STATE_INTERVAL_S", 10.0)
     with dashboard.websocket_connect("/ws") as control, dashboard.websocket_connect("/ws") as view:
         start_loop(control, view)
         run_chunk(control, 1)
