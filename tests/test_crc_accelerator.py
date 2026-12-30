@@ -394,3 +394,22 @@ class TestBurstsAndStartByte:
         with pytest.raises(ValueError, match="R29.b3"):
             c.xin(25, 24)
         assert c.snapshot() == before
+
+    @pytest.mark.parametrize("start_reg,start_byte,data", [
+        (29, 2, bytes([0xDE, 0xAD])),      # r29.w2
+        (29, 1, bytes([0xDE])),            # r29.b1
+        (28, 2, bytes([0x34, 0x12])),      # r28.w2
+        (28, 1, bytes([0x34])),            # r28.b1
+        (28, 2, bytes(6)),                 # burst from r28.b2 spilling into r29
+    ])
+    def test_xout_nonzero_byte_offset_on_r28_or_r29_raises_without_mutating_state(
+        self, crc, start_reg, start_byte, data
+    ):
+        c, _ = crc
+        c.xout(28, struct.pack("<I", 0x1234))
+        c.xout(29, FRAME[:2])
+        before = c.snapshot()
+
+        with pytest.raises(ValueError, match=f"R{start_reg}\\.b{start_byte}"):
+            c.xout(start_reg, data, start_byte=start_byte)
+        assert c.snapshot() == before
